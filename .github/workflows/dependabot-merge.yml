@@ -50,9 +50,5 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DEPENDABOT_UPDATE_TOKEN: ${{ secrets.DEPENDABOT_UPDATE_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
         shell: bash
         run: python3 .github/scripts/merge_dependabot.py
