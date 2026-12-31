@@ -73,6 +73,26 @@ head changes, or repeated main updates stop the process. Additional
 branch protection requirements still apply. See [Dependabot configuration](.github/dependabot.yml)
 and the [merge workflow](.github/workflows/dependabot-merge.yml).
 
+The [recovery workflow](.github/workflows/dependabot-recovery.yml) runs every
+six hours (00:23, 06:23, 12:23 and 18:23 UTC) and can be dispatched on main.
+It checks open, non-draft Dependabot PRs from this repository, including
+existing PRs. Recovery starts when the latest merge run for the original
+Dependabot commit ended in `startup_failure`. That commit must be verified by
+GitHub and carry patch, minor or major metadata for each dependency.
+
+Before updating a stale branch, the recovery job uses `checks: write` to
+record a neutral `dependabot-refresh-<PR number>` check on the old head.
+It stores the original run ID and expected main SHA. If recording fails,
+the job stops before updating the branch. After an interruption, the next
+run can resume once CI succeeds for the current head, even if the merge
+workflow for the updated branch also ended in `startup_failure`. Each
+intervening commit must be a GitHub-verified merge with the recorded PR
+head as its first parent. The second parent must match the recorded main
+SHA or be a descendant of it that is still in main's history. This covers
+main advancing while GitHub processes the update. Missing records, unexpected
+commits, cancelled merge runs and failed CI prevent recovery. The usual CI,
+squash merge and image publication steps still apply.
+
 To enable automatic branch refresh, register an **Actions repository secret**
 named DEPENDABOT_UPDATE_TOKEN. Use a dedicated fine-grained personal access
 token restricted to this repository with Contents and Pull requests read/write
