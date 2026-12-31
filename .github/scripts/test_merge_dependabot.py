@@ -24,6 +24,11 @@ class GitHub:
         self.run_queries = 0
         self.previous_head = None
 
+    def pr(self):
+        return {"state": "open", "draft": False, "number": 2,
+                "html_url": "https://github.com/example/repo/pull/2",
+                "base": {"ref": "main"}, "head": {"ref": "dependabot/test", "sha": self.head}}
+
     def __call__(self, *args, token=None):
         if args[:3] == ("api", "--method", "PUT"):
             if token != "dedicated-update-token":
@@ -32,16 +37,22 @@ class GitHub:
             raise AssertionError("dedicated token used outside branch refresh")
         self.calls.append(args)
         if args[:2] == ("api", "repos/example/repo/pulls/2"):
-            return json.dumps({"state": "open", "head": {"sha": self.head}})
+            return json.dumps(self.pr())
         if args[:2] == ("api", "repos/example/repo/git/ref/heads/main"):
             return self.base
         if args[0] == "api" and "/compare/" in args[1]:
             return "ahead" if self.parent_base == self.base else "diverged"
-        if args[0] == "api" and "/git/commits/" in args[1]:
+        if args[:2] == ("api", f"repos/example/repo/commits/{self.head}"):
             parents = [{"sha": self.previous_head}, {"sha": self.base}]
             if self.scenario == "foreign-update":
                 parents = [{"sha": "foreign"}]
-            return json.dumps({"parents": parents})
+            committer = "human" if self.scenario == "wrong-committer" else "web-flow"
+            verification = {"verified": self.scenario != "unsigned-update"}
+            if self.scenario == "missing-verification":
+                verification = None
+            return json.dumps({"sha": self.head, "parents": parents,
+                               "committer": {"login": committer},
+                               "commit": {"verification": verification}})
         if args[:3] == ("api", "--method", "PUT"):
             if self.scenario == "conflict":
                 raise subprocess.CalledProcessError(1, args)
@@ -92,15 +103,14 @@ class GitHub:
 class MergeTests(unittest.TestCase):
     def run_case(self, scenario, error=None):
         github = GitHub(scenario)
-        env = {"GH_REPO": "example/repo", "PR_NUMBER": "2", "PR_URL": "https://github.com/example/repo/pull/2",
-               "HEAD_SHA": "head0", "HEAD_REF": "dependabot/test",
+        env = {"GH_REPO": "example/repo",
                "DEPENDABOT_UPDATE_TOKEN": "" if scenario == "missing-token" else "dedicated-update-token"}
         with patch.dict(os.environ, env), patch.object(module, "gh", github), patch.object(module.time, "sleep"):
             if error:
                 with self.assertRaises(error):
-                    module.Merger().run()
+                    module.Merger(github.pr()).run()
             else:
-                module.Merger().run()
+                module.Merger(github.pr()).run()
         return github
 
     def assert_not_published(self, github):
@@ -176,6 +186,15 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(github.validated, [])
         self.assertEqual(github.merges, 0)
         self.assert_not_published(github)
+
+    def test_unverified_refresh_stops_before_ci(self):
+        for scenario in ("unsigned-update", "wrong-committer", "missing-verification"):
+            with self.subTest(scenario=scenario):
+                github = self.run_case(scenario, module.MergeError)
+                self.assertEqual(github.updates, 1)
+                self.assertEqual(github.run_queries, 0)
+                self.assertEqual(github.merges, 0)
+                self.assert_not_published(github)
 
     def test_missing_ci_stops(self):
         github = self.run_case("missing", module.MergeError)
